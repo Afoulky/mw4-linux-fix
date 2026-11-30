@@ -6,16 +6,17 @@ runtime/d3d12.dll and runtime/d3d12core.dll are a build of vkd3d-proton
 can replace them with your own build: put your d3d12.dll and d3d12core.dll
 in runtime/ (mw4-launch copies them into sp26/ on the next launch).
 Everything else in this folder (mw4-launch, sp26/mw4-launch, bin/codpatch,
-bin/mw4-net.so built from source/mw4-net.c, runtime/ensure_steamid.py)
+bin/mw4-preload.so built from source/mw4-preload.c, runtime/ensure_steamid.py)
 contains no game files. "Call of Duty" is a trademark of Activision
 Publishing, Inc.; this project is not affiliated with it.
 
 Upstream
   vkd3d-proton  https://github.com/HansKristian-Work/vkd3d-proton
-                commit 0bb64c56c8f0dcc11ecc0f6c56e00e4f7bd8d506 (2026-10-13)
+                commit 5b1089c89dbc5cb9f662650feb60d2d3df3e55ca (2026-11-13),
+                newer than tag v3.1
   dxil-spirv    https://github.com/HansKristian-Work/dxil-spirv
-                commit 8434b0639fb2a48ce13aac08a420ecce5d23df0e (2026-10-10),
-                the submodule vkd3d-proton uses at that commit
+                commit 114e664efca411c926380b2f3bd1930c1faeaf4d (2026-11-11),
+                the submodule commit of the vkd3d-proton commit above (unmodified)
 
 Changes (included in this folder, in source/)
   source/vkd3d-proton-small-primitive-cull.patch
@@ -27,27 +28,22 @@ Changes (included in this folder, in source/)
                 with a change in libs/vkd3d-shader/dxil.c that tells dxil-spirv
                 the minimum subgroup size is 32 for such shaders (about 120
                 added lines).
-  source/dxil-spirv-fixes.patch
-                dxil-spirv: cfg_structurizer.cpp,
-                opcodes/dxil/dxil_resources.cpp. Three small fixes (12 added
-                lines in total).
   source/vkd3d-proton-aligned-heaps.patch
                 vkd3d-proton: libs/vkd3d/memory.c. Small heaps that ask for a
                 4 MiB alignment get their own allocation instead of a 16 MiB
                 pool they mostly leave empty (less VRAM used). From MW4-Proton,
                 https://github.com/ektorchristakis/cod-mw4-proton (LGPL-2.1).
-  The patches are the exact difference between the upstream commits above
+  The patches are the exact difference between the vkd3d-proton commit above
   and the tree the DLLs were built from.
 
 Build
-  Apply the three patches to the two upstream commits (dxil-spirv is the
-  submodule of vkd3d-proton), then build the 64-bit DLLs (mingw-w64 GCC 16,
-  meson and ninja):
+  Check out the vkd3d-proton commit above with its submodules, apply the two
+  patches, then build the 64-bit DLLs (mingw-w64 GCC 16, meson and ninja):
       meson setup out --cross-file build-win64.txt --buildtype release \
           -Denable_tests=false -Denable_extras=false
       ninja -C out
   The DLLs in this folder were then stripped with
       x86_64-w64-mingw32-strip --strip-unneeded
   SHA-256 of the result:
-      d3d12.dll      9edfcac3c8b300a6faff64043b85b9b37c063f7122157e8f27c3805344734f9e
-      d3d12core.dll  c3599676718b08bae4cd9c300663168c7cd312ee15512e183d5a7a3daf75fc6f
+      d3d12.dll      530a8ae43ec5beb23aaee67e2bda5ddecb3f5d917872a6eff81b0cecee0735b1
+      d3d12core.dll  a13e95565b4376725581580a18963e468e038833ffae0519a2106efe23ac7f26

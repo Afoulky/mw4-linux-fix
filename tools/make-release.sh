@@ -16,21 +16,21 @@ check_hash() {
     actual=$(sha256sum "$1" | cut -d' ' -f1)
     [[ $actual == "$2" ]] || { echo "$1: wrong SHA-256 ($actual)" >&2; exit 1; }
 }
-check_hash runtime/d3d12.dll 9edfcac3c8b300a6faff64043b85b9b37c063f7122157e8f27c3805344734f9e
-check_hash runtime/d3d12core.dll c3599676718b08bae4cd9c300663168c7cd312ee15512e183d5a7a3daf75fc6f
+check_hash runtime/d3d12.dll 530a8ae43ec5beb23aaee67e2bda5ddecb3f5d917872a6eff81b0cecee0735b1
+check_hash runtime/d3d12core.dll a13e95565b4376725581580a18963e468e038833ffae0519a2106efe23ac7f26
 
 bash -n mw4-launch
 bash -n sp26/mw4-launch
 
-# bin/mw4-net.so is built from its source, so the zip always matches it.
-command -v gcc >/dev/null || { echo "gcc is required to build bin/mw4-net.so" >&2; exit 1; }
-gcc -O2 -Wall -Wextra -Werror -shared -fPIC -fno-stack-protector -o bin/mw4-net.so source/mw4-net.c
+# bin/mw4-preload.so is built from its source, so the zip always matches it.
+command -v gcc >/dev/null || { echo "gcc is required to build bin/mw4-preload.so" >&2; exit 1; }
+gcc -O2 -Wall -Wextra -Werror -shared -fPIC -fno-stack-protector -o bin/mw4-preload.so source/mw4-preload.c
 
 files=(
     mw4-launch sp26/mw4-launch README.md CHANGELOG.md SOURCE.txt
-    bin/codpatch bin/mw4-net.so runtime/d3d12.dll runtime/d3d12core.dll runtime/ensure_steamid.py
-    source/dxil-spirv-fixes.patch source/vkd3d-proton-small-primitive-cull.patch
-    source/vkd3d-proton-aligned-heaps.patch source/mw4-net.c
+    bin/codpatch bin/mw4-preload.so runtime/d3d12.dll runtime/d3d12core.dll runtime/ensure_steamid.py
+    source/vkd3d-proton-small-primitive-cull.patch
+    source/vkd3d-proton-aligned-heaps.patch source/mw4-preload.c
 )
 for file in "${files[@]}"; do
     [[ -f $file ]] || { echo "missing: $file" >&2; exit 1; }

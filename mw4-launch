@@ -9,6 +9,11 @@
 #
 #     bash ./mw4-launch %command% hdeyguxs3zaumvlgvybm2vyc
 #
+# Without a launcher, Proton started directly works too:
+#
+#     bash ./mw4-launch env STEAM_COMPAT_DATA_PATH=... /path/to/proton run \
+#         sp26/sp26-cod.exe hdeyguxs3zaumvlgvybm2vyc
+#
 # The launcher keeps its own Proton and prefix; this script does the rest:
 #   1. prepares sp26/rex_sp.dll (once, the original is kept as .orig)
 #   2. copies and enables the fixed D3D12 DLLs (runtime/d3d12*.dll)
@@ -17,21 +22,22 @@
 #   5. fixes low-resolution textures (sp26/xpak_cache link, Steam emulator
 #      connectivity settings, texture downloads without IPv6)
 #   6. runs bin/codpatch on the game right after it starts
-#   7. sets a few performance options (shader cache size, NVAPI, GameMode)
-#      and starts the game (the launcher's %command%) inside gamescope
+#   7. sets a few performance options (shader cache size, NVAPI, GameMode),
+#      gives Wine a dense CPU numbering if some cores are offline, and starts
+#      the game (the launcher's %command%) inside gamescope
 #
 # Options (environment variables, put them in front of "bash ./mw4-launch"):
 #   MW4_GAMESCOPE_ARGS="..."  gamescope options instead of the detected ones
 #   MW4_NO_GAMESCOPE=1        start the game without gamescope
 #   MW4_NO_GAMEMODE=1         don't use gamemoderun
-#   MW4_NO_NET_FIX=1          don't load bin/mw4-net.so (texture downloads without IPv6)
+#   MW4_NO_NET_FIX=1          no texture downloads over IPv4 when IPv6 is missing
 #   MW4_FPS_LIMIT=60          cap the frame rate (less heat and battery use)
 #   COD_GAME_ROOT=/path       game folder, if it can't be found
 #
 # Log of the last launch: ~/.local/state/cod-mw4-linux/mw4-launch.log
 # =============================================================================
 
-MW4_LAUNCH_VERSION=1.0.3
+MW4_LAUNCH_VERSION=1.0.4
 
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/cod-mw4-linux"
 LAUNCH_LOG="$STATE/mw4-launch.log"
@@ -74,11 +80,48 @@ done
 [[ -n ${GAME:-} ]] || die "game folder not found: extract the fix next to sp26/, or set COD_GAME_ROOT"
 [[ $# -gt 0 ]] || die "no game command: put %command% after mw4-launch in the launch options"
 log "game folder: $GAME"
+# --- A Proton started directly (proton run / waitforexitandrun) --------------
+# Variables given to "env" in the command (env VAR=value ... proton run ...)
+# count as set too.
+cmd_env=()
+proton_at=
+for ((i = 1; i <= $#; i++)); do
+    arg=${!i}
+    next=$((i + 1))
+    verb=${!next:-}
+    if [[ $arg =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+        cmd_env+=("$arg")
+    elif [[ ${arg##*/} == proton && ( $verb == run || $verb == waitforexitandrun ) ]]; then
+        proton_at=$i
+        break
+    fi
+done
+cmd_var() {
+    local entry value=${!1:-}
+    for entry in "${cmd_env[@]}"; do
+        [[ $entry == "$1="* ]] && value=${entry#*=}
+    done
+    printf '%s' "$value"
+}
 # The Wine prefix, only to edit the game's files in it: launchers set
 # WINEPREFIX, Steam sets STEAM_COMPAT_DATA_PATH (the prefix is its pfx/).
-PREFIX=${WINEPREFIX:-${STEAM_COMPAT_DATA_PATH:+$STEAM_COMPAT_DATA_PATH/pfx}}
-proton=${PROTONPATH:-${STEAM_COMPAT_TOOL_PATHS%%:*}}
+compat_data=$(cmd_var STEAM_COMPAT_DATA_PATH)
+PREFIX=$(cmd_var WINEPREFIX)
+PREFIX=${PREFIX:-${compat_data:+$compat_data/pfx}}
+proton=$(cmd_var PROTONPATH)
+proton=${proton:-${STEAM_COMPAT_TOOL_PATHS%%:*}}
+[[ -z $proton && -n $proton_at ]] && proton=$(dirname -- "${!proton_at}")
 log "prefix: ${PREFIX:-unknown}, Proton: ${proton:-unknown}"
+
+# Proton's steam.exe can't find the game from a relative path
+# ("proton run sp26/sp26-cod.exe"): give it the full path.
+if [[ -n $proton_at ]]; then
+    exe_at=$((proton_at + 2))
+    exe=${!exe_at:-}
+    if [[ -n $exe && $exe != /* && -f $exe ]]; then
+        set -- "${@:1:exe_at-1}" "$PWD/$exe" "${@:exe_at+1}"
+    fi
+fi
 
 SP26="$GAME/sp26"
 CODPATCH="$GAME/bin/codpatch"
@@ -104,6 +147,7 @@ stamp() { stat -Lc '%s %Y' -- "$1" 2>/dev/null; }
 # --- 1. Prepare rex_sp.dll (codpatch returns 0 = stock, 10 = already prepared)
 # Checking it means reading the whole DLL, so it's only done when rex_sp.dll
 # changed since the last launch that found it prepared.
+REX_SHA256=3f745a446fd1242f0303c2220acc931136acdef1200090eb783a09dec1457a29
 REX_STAMP="$STATE/rex_sp-$(cksum <<<"$GAME" | cut -d' ' -f1).stamp"
 if [[ $(stamp "$SP26/rex_sp.dll") == "$(cat "$REX_STAMP" 2>/dev/null)" ]]; then
     rex_state=10
@@ -119,7 +163,9 @@ case $rex_state in
         log "prepared rex_sp.dll (original: sp26/rex_sp.dll.orig)"
         stamp "$SP26/rex_sp.dll" >"$REX_STAMP" ;;
     10) [[ -f $REX_STAMP ]] || stamp "$SP26/rex_sp.dll" >"$REX_STAMP" ;;
-    *)  die "sp26/rex_sp.dll is not the supported SP Offline V2 build" ;;
+    *)  log "sp26/rex_sp.dll SHA-256: $(sha256sum <"$SP26/rex_sp.dll" | cut -d' ' -f1)"
+        log "supported (SP Offline V2 by .r4v3n): $REX_SHA256"
+        die "sp26/rex_sp.dll is not the supported SP Offline V2 build" ;;
 esac
 
 # --- 2. Fixed D3D12 DLLs (patched vkd3d-proton) ------------------------------
@@ -185,17 +231,22 @@ if [[ -d $SP26/steam_settings ]]; then
         printf '%s\n' "$new_ini" >"$MAIN_INI" && log "set disable_lan_only=1, offline=0 in configs.main.ini"
     fi
 fi
-# Without IPv6, the game's texture download never connects (it only accepts
-# an IPv6 answer, then Wine refuses the IPv4 address it gets). bin/mw4-net.so
-# lets those connections go out over IPv4; see source/mw4-net.c.
+# bin/mw4-preload.so (source/mw4-preload.c) is loaded into the game's processes:
+# - It lets codpatch attach to the game (MW4_ALLOW_PTRACE). Inside the Steam
+#   Runtime that is allowed anyway, but Proton started directly runs the game on
+#   the host, where ptrace_scope=1 refuses it ("required export missing").
+# - Without IPv6, the game's texture download never connects (it only accepts
+#   an IPv6 answer, then Wine refuses the IPv4 address it gets): it lets those
+#   connections go out over IPv4 (MW4_NO_NET_FIX=1 turns this off).
 # LD_PRELOAD splits paths on spaces and colons, and game folders often have
 # spaces, so it's loaded from a copy in $STATE.
-NET_FIX="$STATE/mw4-net.so"
-if [[ -f $GAME/bin/mw4-net.so && -z ${MW4_NO_NET_FIX:-} ]]; then
-    if [[ $NET_FIX == *[[:space:]:]* ]]; then
-        log "warning: $NET_FIX has a space or colon, texture downloads without IPv6 stay off"
-    elif cmp -s "$GAME/bin/mw4-net.so" "$NET_FIX" || cp "$GAME/bin/mw4-net.so" "$NET_FIX"; then
-        export LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD:}$NET_FIX"
+PRELOAD="$STATE/mw4-preload.so"
+rm -f -- "$STATE/mw4-net.so"                   # 1.0.3's library
+if [[ -f $GAME/bin/mw4-preload.so ]]; then
+    if [[ $PRELOAD == *[[:space:]:]* ]]; then
+        log "warning: $PRELOAD has a space or colon and can't be loaded (texture downloads without IPv6, Proton started directly)"
+    elif cmp -s "$GAME/bin/mw4-preload.so" "$PRELOAD" || cp "$GAME/bin/mw4-preload.so" "$PRELOAD"; then
+        export LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD:}$PRELOAD" MW4_ALLOW_PTRACE=1
     fi
 fi
 
@@ -254,6 +305,42 @@ fi
 wrapper=()
 if command -v gamemoderun >/dev/null && [[ -z ${MW4_NO_GAMEMODE:-} ]]; then
     wrapper=(gamemoderun)
+fi
+
+# --- Offline CPU cores --------------------------------------------------------
+# Wine gives the game Linux CPU IDs. With some cores offline (power saving,
+# BIOS), an ID can be past the game's per-CPU table: it reads 0 MHz there and
+# crashes on a division by zero while loading a checkpoint. Wine then gets a
+# dense numbering of the usable cores, and the game runs on those only.
+cpu_ids() {   # "0-1,4-15" -> one ID per line
+    local part
+    for part in ${1//,/ }; do
+        if [[ $part == *-* ]]; then seq "${part%-*}" "${part#*-}"; else echo "$part"; fi
+    done
+}
+online=$(cat /sys/devices/system/cpu/online 2>/dev/null)
+if [[ -n $online && -z ${WINE_CPU_TOPOLOGY:-} ]]; then
+    mapfile -t online_ids < <(cpu_ids "$online")
+    count=${#online_ids[@]}
+    if (( count > 0 && online_ids[count - 1] != count - 1 )); then
+        declare -A allowed=()
+        for id in $(cpu_ids "$(awk '/^Cpus_allowed_list:/ {print $2}' "/proc/$$/status")"); do
+            allowed[$id]=1
+        done
+        # Wine only accepts IDs below the number of online cores, 64 at most.
+        usable=()
+        for id in "${online_ids[@]}"; do
+            (( id < count && ${#usable[@]} < 64 )) && [[ -n ${allowed[$id]:-} ]] && usable+=("$id")
+        done
+        if (( ${#usable[@]} == 0 )); then
+            log "warning: CPUs $online are not numbered from 0, and none is usable as is: CPU numbering left alone"
+        else
+            list=$(IFS=,; echo "${usable[*]}")
+            export WINE_CPU_TOPOLOGY="${#usable[@]}:$list"
+            set -- taskset -c "$list" "$@"
+            log "online CPUs are $online: the game runs on CPUs $list (WINE_CPU_TOPOLOGY=$WINE_CPU_TOPOLOGY)"
+        fi
+    fi
 fi
 
 # --- 7. Start the game, inside gamescope -------------------------------------
@@ -320,9 +407,9 @@ for var in DRI_PRIME MESA_VK_DEVICE_SELECT VK_DRIVER_FILES VK_ICD_FILENAMES; do
     fi
 done
 # Gamescope sets XDG_CURRENT_DESKTOP=gamescope for the game; umu then takes it
-# for a Steam Deck session and clears LD_PRELOAD, which loads mw4-net.so. The
+# for a Steam Deck session and clears LD_PRELOAD, which loads mw4-preload.so. The
 # game gets the desktop's own value back.
-if [[ ${LD_PRELOAD:-} == *mw4-net.so* && ${XDG_CURRENT_DESKTOP:-} != gamescope ]]; then
+if [[ ${LD_PRELOAD:-} == *mw4-preload.so* && ${XDG_CURRENT_DESKTOP:-} != gamescope ]]; then
     game_env+=("XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-}")
 fi
 [[ ${#game_env[@]} -gt 0 ]] && game_env=(env "${game_env[@]}") \

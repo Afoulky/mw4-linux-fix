@@ -1,23 +1,23 @@
 diff --git a/include/vkd3d_shader.h b/include/vkd3d_shader.h
-index 994902a7..e960d8b0 100644
+index 892a33f2..02cc9427 100644
 --- a/include/vkd3d_shader.h
 +++ b/include/vkd3d_shader.h
-@@ -592,6 +592,13 @@ enum vkd3d_shader_target_extension
-  * where denorms really matter to visual output. */
- #define VKD3D_SHADER_QUIRK_FORCE_DENORM_LEGACY_FP16_CONVERSIONS (1ull << 40)
+@@ -594,6 +594,13 @@ enum vkd3d_shader_target_extension
+ /* For debugging. Will be removed eventually. */
+ #define VKD3D_SHADER_QUIRK_LEGACY_STRUCTURIZER (1ull << 41)
  
 +/* Turns off the small-primitive cull in visibility-buffer triangle culling shaders.
 + * The cull rejects a triangle when its screen-space bounds round to the same sample position,
 + * and branches on OpFOrdEqual(RoundEven(a), RoundEven(b)) results combined with OpLogicalOr.
 + * On some titles this rejects triangles that do cover samples, which punches holes in dense meshes.
 + * Rejecting fewer triangles is always visually safe; it only costs rasterization work. */
-+#define VKD3D_SHADER_QUIRK_DISABLE_SMALL_PRIMITIVE_CULL (1ull << 41)
++#define VKD3D_SHADER_QUIRK_DISABLE_SMALL_PRIMITIVE_CULL (1ull << 42)
 +
  typedef uint64_t vkd3d_shader_quirks_t;
  
  struct vkd3d_shader_quirk_hash
 diff --git a/libs/vkd3d-shader/dxil.c b/libs/vkd3d-shader/dxil.c
-index 6c7dfcb9..fb65c817 100644
+index 02beb74d..e4ffcf0e 100644
 --- a/libs/vkd3d-shader/dxil.c
 +++ b/libs/vkd3d-shader/dxil.c
 @@ -26,6 +26,8 @@
@@ -29,7 +29,7 @@ index 6c7dfcb9..fb65c817 100644
  
  static bool dxil_match_shader_visibility(enum vkd3d_shader_visibility visibility,
                                           dxil_spv_shader_stage stage)
-@@ -1022,10 +1024,18 @@ static int vkd3d_dxil_converter_set_options(dxil_spv_converter converter,
+@@ -1049,10 +1051,18 @@ static int vkd3d_dxil_converter_set_options(dxil_spv_converter converter,
      }
  
      {
@@ -52,7 +52,7 @@ index 6c7dfcb9..fb65c817 100644
          if (dxil_spv_converter_add_option(converter, &helper.base) != DXIL_SPV_SUCCESS)
          {
              WARN("dxil-spirv does not support SUBGROUP_PROPERTIES.\n");
-@@ -1476,6 +1486,78 @@ static int vkd3d_dxil_converter_set_options(dxil_spv_converter converter,
+@@ -1507,6 +1517,78 @@ static int vkd3d_dxil_converter_set_options(dxil_spv_converter converter,
      return VKD3D_OK;
  }
  
@@ -131,7 +131,7 @@ index 6c7dfcb9..fb65c817 100644
  int vkd3d_shader_compile_dxil(const struct vkd3d_shader_code *dxbc,
          struct vkd3d_shader_code *spirv,
          struct vkd3d_shader_code_debug *spirv_debug,
-@@ -1657,7 +1739,7 @@ int vkd3d_shader_compile_dxil(const struct vkd3d_shader_code *dxbc,
+@@ -1688,7 +1770,7 @@ int vkd3d_shader_compile_dxil(const struct vkd3d_shader_code *dxbc,
      }
      else
      {
@@ -140,7 +140,7 @@ index 6c7dfcb9..fb65c817 100644
          {
              ret = VKD3D_ERROR_OUT_OF_MEMORY;
              goto end;
-@@ -1666,6 +1748,15 @@ int vkd3d_shader_compile_dxil(const struct vkd3d_shader_code *dxbc,
+@@ -1697,6 +1779,15 @@ int vkd3d_shader_compile_dxil(const struct vkd3d_shader_code *dxbc,
          memcpy(code, compiled.data, compiled.size);
          spirv->code = code;
          spirv->size = compiled.size;
@@ -157,10 +157,10 @@ index 6c7dfcb9..fb65c817 100644
  
      if (spirv_debug)
 diff --git a/libs/vkd3d/device_workarounds.c b/libs/vkd3d/device_workarounds.c
-index 2fffbd51..9a1bbca4 100644
+index bfe7a47c..53e50423 100644
 --- a/libs/vkd3d/device_workarounds.c
 +++ b/libs/vkd3d/device_workarounds.c
-@@ -614,7 +614,22 @@ static const struct vkd3d_shader_quirk_info ac8_quirks = {
+@@ -595,7 +595,22 @@ static const struct vkd3d_shader_quirk_info ac8_quirks = {
      ac8_hashes, ARRAY_SIZE(ac8_hashes), 0,
  };
  

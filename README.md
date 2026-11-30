@@ -17,7 +17,7 @@ with Hyprland and an NVIDIA RTX 3070 Laptop GPU (driver 615) next to an AMD iGPU
 - [Install](#install)
 - [Launcher setup](#launcher-setup): [Kryoto & Hydra](#kryoto--hydra) ·
   [Steam](#steam) · [Heroic](#heroic) · [Lutris](#lutris) · [Faugus](#faugus) ·
-  [Other launchers](#other-launchers)
+  [Other launchers](#other-launchers) · [Without a launcher](#without-a-launcher)
 - [Options](#options)
 - [What it does](#what-it-does)
 - [Performance](#performance)
@@ -28,9 +28,14 @@ with Hyprland and an NVIDIA RTX 3070 Laptop GPU (driver 615) next to an AMD iGPU
 ## Requirements
 
 - **SP Offline V2 by .r4v3n** installed (its `sp26/rex_sp.dll`). This project does not
-  include it.
+  include it. The supported `rex_sp.dll` has this SHA-256 (check with
+  `sha256sum sp26/rex_sp.dll`; once prepared, the original is `sp26/rex_sp.dll.orig`):
+  ```
+  3f745a446fd1242f0303c2220acc931136acdef1200090eb783a09dec1457a29
+  ```
+  Other builds of it are refused ("not the supported SP Offline V2 build").
 - A launcher that runs the game with **Proton** (proton-cachyos, GE-Proton, Proton
-  Experimental…).
+  Experimental…), or Proton on its own (see [Without a launcher](#without-a-launcher)).
 - `gamescope`. Optional: `gamemode`.
 - `python3` (first launch only).
 - A Vulkan 1.3 GPU. NVIDIA and AMD work; Intel Arc should, but is unconfirmed.
@@ -124,6 +129,19 @@ should work the same way: `bash "/path/to/game/mw4-launch"` in front, the game
 argument after. A launcher that can only run the game through Wine, with no way to
 add a Linux command in front, can't use this fix.
 
+### Without a launcher
+
+Proton can also be started directly, from the game folder:
+
+```
+bash ./mw4-launch env STEAM_COMPAT_CLIENT_INSTALL_PATH="$HOME/.local/share/Steam" \
+    STEAM_COMPAT_DATA_PATH="$HOME/Games/mw4-prefix" \
+    "/path/to/proton/proton" run sp26/sp26-cod.exe hdeyguxs3zaumvlgvybm2vyc
+```
+
+`umu-run` works the same way
+(`WINEPREFIX=… PROTONPATH=… bash ./mw4-launch umu-run sp26/sp26-cod.exe hdeyguxs3zaumvlgvybm2vyc`).
+
 ## Options
 
 Environment variables, put in front of `bash …/mw4-launch` (or in the launcher's
@@ -135,7 +153,7 @@ environment settings):
 | `MW4_GAMESCOPE_ARGS="-W 2560 -H 1440 -r 165 -f --backend sdl --force-windows-fullscreen"` | gamescope options instead of the detected ones. Without `-f`, gamescope is a normal window you can move and resize. Keep `--backend sdl`. |
 | `MW4_NO_GAMESCOPE=1` | Starts the game without gamescope, if gamescope doesn't work on your system. |
 | `MW4_NO_GAMEMODE=1` | Doesn't use GameMode. |
-| `MW4_NO_NET_FIX=1` | Doesn't load `bin/mw4-net.so` (texture downloads without IPv6). |
+| `MW4_NO_NET_FIX=1` | No texture downloads over IPv4 when IPv6 is missing. |
 | `COD_GAME_ROOT=/path/to/game` | Game folder, if it isn't found. |
 
 ## What it does
@@ -153,12 +171,15 @@ On every launch, `mw4-launch`:
    `disable_lan_only=1` and `offline=0` in `[main::connectivity]` of
    `sp26/steam_settings/configs.main.ini`. Without IPv6, the game never downloads its
    HD textures: it only accepts an IPv6 address for the texture server, and Wine then
-   refuses the IPv4 one it gets. `bin/mw4-net.so`, loaded with the game, lets those
+   refuses the IPv4 one it gets. `bin/mw4-preload.so`, loaded with the game, lets those
    connections go out over IPv4 (no sudo, hosts file or proxy needed). It doesn't work
    from the Steam Deck's game mode, where umu always clears `LD_PRELOAD`.
 6. **Patches the game in memory**: a few seconds after it starts, `bin/codpatch`
    attaches to it, applies the changes it needs to run without the Randgrid driver,
-   and detaches. Nothing is attached or left running while you play.
+   and detaches. Nothing is attached or left running while you play. When Proton runs
+   the game outside the Steam Runtime (Proton started directly), Wine only lets its
+   own wineserver attach; `bin/mw4-preload.so` then lets any of your own processes
+   attach to the game, as `ptrace_scope=0` would for the game alone.
 7. **Starts the game in gamescope**, fullscreen at your screen's resolution and refresh
    rate, with its SDL backend. The game only sees gamescope's window, so you can
    switch windows, Alt+Tab or change workspace without it freezing or quitting, and
@@ -173,10 +194,11 @@ On every launch, `mw4-launch`:
 Every file it changes is saved first, with a `.orig` or `.pre-mw4-launch` suffix.
 Steps 1 to 5 cost nothing once done.
 
-The D3D12 DLLs are a patched vkd3d-proton: three shader compiler fixes, the
-small-triangle cull switched off (it made faces look see-through at a distance), and
-a fixed subgroup size of 32 for one shader that doesn't compile on Intel Arc
-otherwise, and less VRAM wasted on small heaps (from
+The D3D12 DLLs are a recent vkd3d-proton (development version of 2026-11-13, newer
+than 3.1: far fewer black dots on lit surfaces), with the small-triangle cull
+switched off (it made faces look see-through at a distance), a fixed subgroup size
+of 32 for one shader that doesn't compile on Intel Arc otherwise, and less VRAM
+wasted on small heaps (from
 [MW4-Proton](https://github.com/ektorchristakis/cod-mw4-proton)). Source and patches: `source/` and `SOURCE.txt`.
 
 ## Performance
@@ -217,6 +239,12 @@ highest setting). On a laptop, `MW4_FPS_LIMIT` keeps it cooler and quieter.
   game's `xpak_cache`, delete it, and launch again. The game's `xpak_cache` folder
   should grow while you play (several GB after a few hours); textures in a new area can
   look soft for a few seconds while they download.
+- **Crash while loading a checkpoint, with some CPU cores turned off** (power saving,
+  BIOS): handled automatically. Wine can give the game a CPU number past its per-CPU
+  table, where it reads 0 MHz and divides by zero. `mw4-launch` then gives Wine a
+  dense numbering of the usable cores (`WINE_CPU_TOPOLOGY`) and runs the game on those
+  only (see the log). A `WINE_CPU_TOPOLOGY` you set yourself is kept. Found by
+  [MW4-Proton](https://github.com/ektorchristakis/cod-mw4-proton).
 - **Shaders recompile on every launch**: delete `sp26/vkd3d-proton.cache`,
   `sp26/vkd3d-cache` and `sp26/shadercache`, then let one launch finish.
 
